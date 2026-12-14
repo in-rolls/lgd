@@ -1,0 +1,70 @@
+library(testthat)
+library(arrow)
+library(dplyr)
+
+repo_root <- normalizePath(file.path(getwd(), "..", ".."), mustWork = TRUE)
+source(file.path(repo_root, "R", "linkage.R"))
+
+test_that("release tables exist and satisfy key invariants", {
+  gps <- read_parquet(file.path(repo_root, "data", "release", "lgd_gram_panchayats.parquet"))
+  xwalk <- read_parquet(file.path(repo_root, "data", "release", "lgd_village_gp_crosswalk.parquet"))
+  chg <- read_parquet(file.path(repo_root, "data", "release", "lgd_pri_changes.parquet"))
+
+  expect_gt(nrow(gps), 250000L)
+  expect_false(anyDuplicated(gps$lgd_gp_code) > 0L)
+  expect_gt(nrow(xwalk), 600000L)
+  expect_equal(nrow(distinct(xwalk, state_code, village_code, lgd_gp_code)), nrow(xwalk))
+  expect_gt(nrow(chg), 100000L)
+
+  shrid_path <- file.path(repo_root, "data", "release", "lgd_shrid_crosswalk.parquet")
+  if (file.exists(shrid_path)) {
+    sh <- read_parquet(shrid_path)
+    expect_gt(nrow(sh), 550000L)
+    resolved <- sh |>
+      filter(geography_status == "resolved", !is_gp_withheld) |>
+      distinct(shrid2, lgd_gp_code)
+    expect_false(anyDuplicated(resolved$shrid2) > 0L)
+  }
+
+  bridge_path <- file.path(repo_root, "data", "release", "election_lgd_bridge.parquet")
+  if (file.exists(bridge_path)) {
+    br <- read_parquet(bridge_path)
+    expect_gt(nrow(br), 400000L)
+    expect_false(anyDuplicated(br$row_id) > 0L)
+    expect_gt(mean(br$is_accepted), 0.70)
+  }
+})
+
+test_that("match_gram_panchayats rejects numeric conflicts, ties, and preserves order invariance", {
+  src <- tibble::tibble(
+    source_id = c("s1", "s2", "s3", "s4"),
+    district_key = "jaipur",
+    block_key = "amber",
+    gp_name = c("Rampura", "Chak 45", "Kheri", "Unknown Village")
+  )
+  tgt <- tibble::tibble(
+    lgd_gp_code = c("101", "102", "103", "104"),
+    district_key = "jaipur",
+    block_key = "amber",
+    gp_name = c("Rampura", "Chak 44", "Kheri A", "Kheri B")
+  )
+
+  m1 <- match_gram_panchayats(src, tgt, max_jaro = 0.15)
+  m2 <- match_gram_panchayats(src[rev(seq_len(nrow(src))), ], tgt[rev(seq_len(nrow(tgt))), ], max_jaro = 0.15)
+
+  expect_equal(m1, m2)
+  expect_equal(m1$link_method[m1$source_id == "s1"], "exact_name_within_block")
+  expect_true(m1$is_accepted[m1$source_id == "s1"])
+  expect_false(m1$is_accepted[m1$source_id == "s2"])
+  expect_equal(m1$link_method[m1$source_id == "s3"], "rejected_source_tie")
+  expect_false(m1$is_accepted[m1$source_id == "s4"])
+})
+
+test_that("aggregation helpers never coerce all-NA to zero", {
+  expect_true(is.na(sum_or_na(c(NA_real_, NA_real_))))
+  expect_equal(sum_or_na(c(2, NA_real_, 3)), 5)
+  expect_equal(any_or_na(c(0, 1, NA)), 1L)
+  expect_true(is.na(any_or_na(c(0, NA))))
+  expect_equal(any_or_na(c(0, 0)), 0L)
+  expect_true(is.na(weighted_mean_or_na(c(NA_real_, NA_real_), c(10, 20))))
+})

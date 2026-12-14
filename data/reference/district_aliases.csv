@@ -1,0 +1,54 @@
+state_norm,election_district_nospace,lgd_district_nospace,reason
+andhra pradesh,nellore,spsrnellore,official_short_name
+andhra pradesh,kadapa,ysrkadapa,official_rename
+andhra pradesh,cuddapah,ysrkadapa,official_rename
+andhra pradesh,visakhapatnam,visakhapatnam,spelling
+bihar,purvichamparan,purbichamparan,transliteration
+bihar,paschimichamparan,pashchimchamparan,transliteration
+bihar,kaimurbhabua,kaimur,short_name
+haryana,gurgaon,gurugram,official_rename
+haryana,mewat,nuh,official_rename
+haryana,mahendergarh,mahendragarh,spelling
+haryana,hisar,hisar,spelling
+karnataka,belgaum,belagavi,official_rename
+karnataka,bellary,ballari,official_rename
+karnataka,bijapur,vijayapura,official_rename
+karnataka,chikmagalur,chikkamagaluru,official_rename
+karnataka,gulbarga,kalaburagi,official_rename
+karnataka,mysore,mysuru,official_rename
+karnataka,shimoga,shivamogga,official_rename
+karnataka,tumkur,tumakuru,official_rename
+karnataka,bangalore,bengaluruurban,official_rename
+karnataka,bangalorerural,bengalururural,official_rename
+karnataka,mangalore,dakshinakannada,official_rename
+karnataka,uttarkannada,uttarakannada,spelling
+rajasthan,smadhopur,sawaimadhopur,abbreviation
+rajasthan,dholpur,dhaulpur,spelling
+rajasthan,chittorgarh,chittaurgarh,spelling
+rajasthan,jalore,jalor,spelling
+rajasthan,jhunjhunu,jhunjhunun,spelling
+rajasthan,sriganganagar,ganganagar,prefix
+tamil nadu,kancheepuram,kanchipuram,spelling
+tamil nadu,villupuram,viluppuram,spelling
+tamil nadu,thoothukudi,thoothukkudi,spelling
+tamil nadu,thiruvallur,tiruvallur,spelling
+tamil nadu,tiruchirapalli,tiruchirappalli,spelling
+tamil nadu,tuticorin,thoothukkudi,official_rename
+uttar pradesh,allahabad,prayagraj,official_rename
+uttar pradesh,faizabad,ayodhya,official_rename
+uttar pradesh,ramabainagar,kanpurdehat,official_rename
+uttar pradesh,jyotibaphulenagar,amroha,official_rename
+uttar pradesh,kanshiramnagar,kasganj,official_rename
+uttar pradesh,santravidasnagar,bhadohi,official_rename
+uttar pradesh,mahamayanagar,hathras,official_rename
+uttar pradesh,peelibhit,pilibhit,transliteration
+uttar pradesh,badaun,budaun,spelling
+uttar pradesh,barabanki,barabanki,spelling
+uttar pradesh,lakhimpurkheri,kheri,official_name
+uttar pradesh,lakimpurkhiri,kheri,spelling
+uttar pradesh,siddharthnagar,siddharthnagar,spelling
+uttarakhand,tiharigadhwal,tehrigarhwal,transliteration
+uttarakhand,paudigadhwal,paurigarhwal,transliteration
+uttarakhand,udhamisinghnagar,udamsinghnagar,spelling
+uttarakhand,rudraparyag,rudraprayag,spelling
+uttarakhand,almoda,almora,transliteration
