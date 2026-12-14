@@ -1,4 +1,4 @@
-.PHONY: fetch build build-shrug build-bridge test
+.PHONY: fetch build build-shrug build-bridge build-lifecycle test
 
 fetch:
 	gh release download lgd-parquet-latest --repo ramSeraph/opendata \
@@ -24,6 +24,9 @@ build-shrug:
 
 build-bridge:
 	Rscript --vanilla scripts/04_bridge_local_elections.R
+
+build-lifecycle:
+	Rscript --vanilla scripts/05_build_gp_lifecycle.R
 
 test:
 	Rscript --vanilla -e 'testthat::test_dir("tests/testthat", stop_on_failure = TRUE)'

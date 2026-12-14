@@ -33,6 +33,20 @@ test_that("release tables exist and satisfy key invariants", {
     expect_false(anyDuplicated(br$row_id) > 0L)
     expect_gt(mean(br$is_accepted), 0.70)
   }
+
+  lc_path <- file.path(repo_root, "data", "release", "lgd_gp_lifecycle.parquet")
+  if (file.exists(lc_path)) {
+    lc <- read_parquet(lc_path)
+    expect_equal(nrow(lc), nrow(gps))
+    expect_false(anyDuplicated(lc$lgd_gp_code) > 0L)
+  }
+
+  rn_path <- file.path(repo_root, "data", "release", "lgd_gp_renames.parquet")
+  if (file.exists(rn_path)) {
+    rn <- read_parquet(rn_path)
+    expect_gt(nrow(rn), 2000L)
+    expect_true(all(rn$old_name_norm != rn$new_name_norm))
+  }
 })
 
 test_that("match_gram_panchayats rejects numeric conflicts, ties, and preserves order invariance", {
