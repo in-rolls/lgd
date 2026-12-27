@@ -250,7 +250,8 @@ for (f in files) {
 
     combined <- combined |>
       left_join(sub |> select(source_id, block_match_method), by = "source_id") |>
-      mutate(state = st, year = yr, .before = 1L)
+      mutate(state = st, year = yr, .before = 1L) |>
+      reject_reused_targets()
 
     stopifnot(nrow(combined) == nrow(sub), !anyDuplicated(combined$source_id))
     combined

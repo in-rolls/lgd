@@ -156,3 +156,17 @@ weighted_mean_or_na <- function(x, w) {
   if (!any(keep)) return(NA_real_)
   stats::weighted.mean(x[keep], w = w[keep])
 }
+
+# Run after ranking. Dropping occupied targets before scoring can promote a
+# runner-up merely because the strongest match belongs to another source.
+reject_reused_targets <- function(links) {
+  stopifnot(!anyNA(links$lgd_gp_code[links$is_accepted]))
+  fallback <- endsWith(links$link_method, "_district_fallback")
+  key <- links[c("state", "year", "lgd_gp_code")]
+  occupied <- key[links$is_accepted & !fallback, , drop = FALSE]
+  reused <- links$is_accepted & fallback & vctrs::vec_in(key, occupied)
+  links$link_method[reused] <- "rejected_target_used_in_block"
+  links$is_accepted[reused] <- FALSE
+  stopifnot(!anyDuplicated(key[links$is_accepted, , drop = FALSE]))
+  links
+}
