@@ -170,3 +170,58 @@ reject_reused_targets <- function(links) {
   stopifnot(!anyDuplicated(key[links$is_accepted, , drop = FALSE]))
   links
 }
+
+# Compare one spelled-out direction at an edge. Preserve initials, numbers,
+# punctuation inside the stem and the order of all other words.
+direction_keys <- function(rows, directions) {
+  text <- stringi::stri_trans_casefold(stringi::stri_trans_nfc(rows$name))
+  text <- stringi::stri_trim_both(stringi::stri_replace_all_regex(text, "\\s+", " "))
+  compass <- paste(unique(directions), collapse = "|")
+  marker <- paste0("(?<![\\p{L}\\p{M}\\p{N}])(?:", compass, ")(?![\\p{L}\\p{M}\\p{N}])")
+  keep <- which(!is.na(rows$district) & !is.na(rows$block) &
+                  nzchar(rows$district) & nzchar(rows$block) &
+                  !stringi::stri_detect_regex(text, "[()/;+]") &
+                  stringi::stri_count_regex(text, marker) == 1L)
+  rows <- rows[keep, ]
+  text <- text[keep]
+  edge <- paste0("(", compass, ")")
+  sep <- "(?: | ?, ?)"
+  first <- stringi::stri_match_first_regex(text, paste0("^", edge, sep, "([^,]+)$"))
+  last <- stringi::stri_match_first_regex(text, paste0("^([^,]+?)", sep, edge, "$"))
+  rows$prefix <- !is.na(first[, 2])
+  rows$direction <- dplyr::coalesce(first[, 2], last[, 3])
+  rows$stem <- dplyr::coalesce(first[, 3], last[, 2])
+  rows[which(stringi::stri_detect_regex(rows$stem, "\\p{L}")), ]
+}
+
+# One call covers one state and election year. Count distinct identities
+# before checking order or availability, including already linked rivals.
+link_unique_directions <- function(links, sources, targets, directions) {
+  stopifnot(length(unique(links$state)) == 1L, length(unique(links$year)) == 1L,
+            !anyDuplicated(links$source_id), setequal(links$source_id, sources$source_id))
+  key <- c("district", "block", "stem", "direction")
+  left <- direction_keys(sources, directions) |>
+    dplyr::filter(dplyr::n_distinct(source_id) == 1L, .by = dplyr::all_of(key))
+  right <- direction_keys(targets, directions) |>
+    dplyr::filter(dplyr::n_distinct(lgd_gp_code) == 1L, .by = dplyr::all_of(key))
+  # Multiple labels can describe the same LGD code. Two sources claiming
+  # that code via different labels are still competing claims.
+  pairs <- dplyr::inner_join(left, right, by = key, relationship = "many-to-many") |>
+    dplyr::filter(prefix.x != prefix.y) |>
+    dplyr::distinct(source_id, lgd_gp_code) |>
+    dplyr::mutate(
+      conflict = duplicated(source_id) | duplicated(source_id, fromLast = TRUE) |
+                 duplicated(lgd_gp_code) | duplicated(lgd_gp_code, fromLast = TRUE)
+    ) |>
+    dplyr::filter(!conflict, !source_id %in% links$source_id[links$is_accepted],
+                  !lgd_gp_code %in% links$lgd_gp_code[links$is_accepted])
+  if (!nrow(pairs)) return(links)
+  i <- match(pairs$source_id, links$source_id)
+  links$lgd_gp_code[i] <- pairs$lgd_gp_code
+  links$link_method[i] <- "unique_direction_order_within_block"
+  links$is_accepted[i] <- TRUE
+  # The previous distances describe rejected candidates.
+  links[i, c("jaro_distance", "source_margin", "target_margin")] <- NA_real_
+  stopifnot(!anyDuplicated(links$lgd_gp_code[links$is_accepted]))
+  links
+}
