@@ -4,6 +4,7 @@ library(dplyr)
 
 repo_root <- normalizePath(file.path(getwd(), "..", ".."), mustWork = TRUE)
 source(file.path(repo_root, "R", "linkage.R"))
+source(file.path(repo_root, "R", "release.R"))
 
 test_that("release tables exist and satisfy key invariants", {
   gps <- read_parquet(file.path(repo_root, "data", "release", "lgd_gram_panchayats.parquet"))
@@ -13,7 +14,7 @@ test_that("release tables exist and satisfy key invariants", {
   expect_gt(nrow(gps), 250000L)
   expect_false(anyDuplicated(gps$lgd_gp_code) > 0L)
   expect_gt(nrow(xwalk), 600000L)
-  expect_equal(nrow(distinct(xwalk, state_code, village_code, lgd_gp_code)), nrow(xwalk))
+  expect_equal(nrow(distinct(xwalk, state_code, village_code, source_local_body_code)), nrow(xwalk))
   expect_gt(nrow(chg), 100000L)
 
   shrid_path <- file.path(repo_root, "data", "release", "lgd_shrid_crosswalk.parquet")
@@ -167,4 +168,106 @@ test_that("a near spelling cannot erase a section or change a short word", {
   expect_equal(out$is_accepted, links$is_accepted)
   expect_equal(out$name_check[c(1, 4, 8)], c("review_short_word", "review_number", "review_word_count"))
   expect_equal(out$lgd_gp_code, links$lgd_gp_code)
+})
+
+test_that("an unresolved village code cannot become a GP", {
+  release <- function(name) {
+    read_parquet(file.path(repo_root, "data", "release", paste0(name, ".parquet")))
+  }
+  gp <- release("lgd_gram_panchayats")
+  v <- release("lgd_village_gp_crosswalk")
+  lc <- release("lgd_gp_lifecycle")
+  sh <- release("lgd_shrid_crosswalk")
+  expect_false(any(gp$lgd_gp_code %in% c(NA, "", "0")))
+  expect_false(any(lc$lgd_gp_code %in% c(NA, "", "0")))
+  expect_false(any(sh$lgd_gp_code %in% "0"))
+  expect_false(any(v$lgd_gp_code %in% "0"))
+  expect_setequal(gp$lgd_gp_code, lc$lgd_gp_code)
+  expect_equal(sum(gp$n_villages), sum(!is.na(v$lgd_gp_code)))
+  expect_equal(nrow(anti_join(filter(v, !is.na(lgd_gp_code)), gp,
+                              by = c("state_code", "lgd_gp_code"))), 0L)
+  expect_equal(nrow(v), 694995L)
+  unresolved <- v$source_local_body_code == "0"
+  expect_equal(sum(unresolved), 54920L)
+  expect_equal(v$gp_link_status == "unresolved", unresolved)
+  expect_equal(is.na(v$lgd_gp_code), unresolved)
+  expect_true(all(v$n_gps_for_village[unresolved] == 0L))
+  expect_equal(sum(v$is_multi_gp_village), 29680L)
+  expect_equal(sum(gp$n_villages == 0L), 2L)
+  expect_equal(sum(gp$n_blocks > 1L), 496L)
+  expect_equal(sum(gp$n_districts > 1L), 139L)
+  missing <- sh$source_local_body_code %in% "0"
+  expect_equal(sum(missing), 28423L)
+  expect_true(all(is.na(sh$lgd_gp_code[missing])))
+  expect_true(all(sh$geography_status[missing] == "missing_constituent_gp"))
+  usable <- filter(sh, geography_status == "resolved", !is_gp_withheld)
+  expect_equal(n_distinct(usable$shrid2), 526568L)
+  expect_true(all(usable$lgd_gp_code %in% gp$lgd_gp_code))
+  br <- release("election_lgd_bridge")
+  expect_true(all(br$lgd_gp_code[br$is_accepted] %in% gp$lgd_gp_code))
+})
+
+test_that("event summaries distinguish reactivation, invalidation and an absent record", {
+  lc <- read_parquet(file.path(repo_root, "data", "release", "lgd_gp_lifecycle.parquet"))
+  expect_equal(lc$is_ever_invalidated[lc$lgd_gp_code == "72079"], FALSE)
+  expect_equal(lc$is_ever_invalidated[lc$lgd_gp_code == "72276"], TRUE)
+  expect_equal(lc$is_ever_invalidated[lc$lgd_gp_code == "201950"], TRUE)
+  expect_equal(unique(lc$change_log_through), as.Date("2026-03-23"))
+  expect_equal(sum(lc$n_total_events == 0L), 101665L)
+  expect_true(all(is.na(lc$first_event_date[lc$n_total_events == 0L])))
+  in_window <- lc$n_boundary_events_2013_2017 + lc$n_boundary_events_2018_2022 +
+    lc$n_boundary_events_2023_2026
+  expect_equal(lc$no_recorded_boundary_event_since_2013, in_window == 0L)
+  expect_true(any(lc$n_boundary_events > in_window))
+})
+
+test_that("unresolved edges stay visible without inflating distinct GP counts", {
+  registry <- tibble(lgd_gp_code = c("11", "12"), state_code_pri = "1")
+  villages <- tibble(
+    state_code = c(rep("1", 8), "2"),
+    village_code = c("a", "a", "a", "a", "b", "b", "b", "c", "d"),
+    source_local_body_code = c(" 11 ", "0", "", NA, "11", "12", "0", "99", "11")
+  )
+  v <- link_registered_gps(villages, registry)
+  expect_identical(v$source_local_body_code, villages$source_local_body_code)
+  expect_equal(v$lgd_gp_code, c("11", NA, NA, NA, "11", "12", NA, NA, NA))
+  expect_equal(v$n_gps_for_village, c(1, 1, 1, 1, 2, 2, 2, 0, 0))
+  expect_equal(v$is_multi_gp_village, v$village_code == "b")
+  for (bad in c(NA_character_, "", "0", "12")) {
+    registry$lgd_gp_code[1] <- bad
+    expect_error(link_registered_gps(villages, registry))
+  }
+})
+
+test_that("operation labels separate conversions, contributions and reactivations", {
+  events <- tibble(
+    event_date = as.Date("2020-01-01"),
+    operation_name = c(
+      "Invalidate PRI Localbody",
+      "Reactivate an Invalidated Localbody",
+      "Converted into New Ulb",
+      "Reactivate Village Panchayat merged into ULB.",
+      "Coverage of Localbody has Changed due to contributing partly in creation of other localbody.",
+      "Localbody has contributed partly in creation of new Localbody."
+    )
+  )
+  event <- classify_gp_events(events)
+  expect_equal(which(event$is_invalidated), 1L)
+  expect_equal(which(event$is_ulb_conversion), 3L)
+  expect_equal(which(event$is_split_parent), 5:6)
+  expect_equal(which(event$is_boundary_event), c(1L, 3L, 5L, 6L))
+})
+
+test_that("the block label uses the same observed pair in any source order", {
+  e <- tibble(
+    d_ns = "pali", b_ns = "marwarjun", source_id = c("2", "1"),
+    d_raw = c("P ALI", "PALI"), b_raw = c("MARWAR JUN", "MARWARJUN")
+  )
+  got <- election_block_labels(e)
+  expect_equal(got, election_block_labels(e[2:1, ]))
+  expect_equal(got$d_raw, "P ALI")
+  expect_equal(got$b_raw, "MARWAR JUN")
+  modal <- election_block_labels(bind_rows(e, mutate(e[2, ], source_id = "3")))
+  expect_equal(modal$d_raw, "PALI")
+  expect_equal(modal$b_raw, "MARWARJUN")
 })

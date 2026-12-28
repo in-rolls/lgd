@@ -14,6 +14,7 @@ suppressPackageStartupMessages({
 
 repo_root <- normalizePath(getwd(), mustWork = TRUE)
 source(file.path(repo_root, "R", "linkage.R"))
+source(file.path(repo_root, "R", "release.R"))
 
 raw_dir <- file.path(repo_root, "data", "raw", "lgd")
 rel_dir <- file.path(repo_root, "data", "release")
@@ -53,6 +54,19 @@ block_lookup <- v_blocks |>
   ) |>
   distinct()
 
+gp_pri <- pri |>
+  filter(local_body_type_code == "3") |>
+  transmute(
+    lgd_gp_code = as.character(local_body_code),
+    local_body_version = as.integer(local_body_version),
+    gp_name_pri = as.character(local_body_name),
+    gp_name_local = na_if(trimws(as.character(local_body_name_local)), ""),
+    local_body_type_name = as.character(local_body_type_name),
+    parent_local_body_code = as.character(parent_local_body_code),
+    state_code_pri = as.character(state_code),
+    state_name_pri = as.character(state_name)
+  )
+
 # Retain all unique (state_code, village_code, local_body_code) edges with
 # explicit multi-GP and invalidated-village flags.
 village_gp <- gp_map |>
@@ -63,7 +77,7 @@ village_gp <- gp_map |>
     district_name = as.character(district_name),
     subdistrict_code = as.character(subdistrict_code),
     subdistrict_name = as.character(subdistrict_name),
-    lgd_gp_code = as.character(local_body_code),
+    source_local_body_code = as.character(local_body_code),
     gp_name = as.character(local_body_name),
     village_code = as.character(village_code),
     village_name = as.character(village_name),
@@ -72,7 +86,7 @@ village_gp <- gp_map |>
     pc11_village_id = clean_census_code(village_census_2011_code),
     pc01_village_id = clean_census_code(village_census_2001_code)
   ) |>
-  distinct(state_code, village_code, lgd_gp_code, .keep_all = TRUE) |>
+  distinct(state_code, village_code, source_local_body_code, .keep_all = TRUE) |>
   left_join(
     block_lookup |>
       summarise(
@@ -81,7 +95,8 @@ village_gp <- gp_map |>
         n_blocks_for_edge = n_distinct(block_code, na.rm = TRUE),
         .by = c(state_code, village_code, local_body_code)
       ),
-    by = c("state_code", "village_code", "lgd_gp_code" = "local_body_code")
+    by = c("state_code", "village_code", "source_local_body_code" = "local_body_code"),
+    na_matches = "never"
   ) |>
   left_join(
     states |> transmute(state_code = as.character(state_code), pc11_state_id = clean_census_code(state_census_2011_code)),
@@ -90,42 +105,28 @@ village_gp <- gp_map |>
   mutate(
     is_invalidated_census_village = village_code %in% inv_codes
   ) |>
-  group_by(state_code, village_code) |>
-  mutate(
-    n_gps_for_village = n_distinct(lgd_gp_code),
-    is_multi_gp_village = n_gps_for_village > 1L
-  ) |>
-  ungroup() |>
+  link_registered_gps(gp_pri) |>
   arrange(state_code, district_code, lgd_gp_code, village_code)
 
+stopifnot(nrow(village_gp) == nrow(gp_map))
 write_parquet(village_gp, file.path(rel_dir, "lgd_village_gp_crosswalk.parquet"))
 message(
   "Wrote lgd_village_gp_crosswalk.parquet: ",
   format(nrow(village_gp), big.mark = ","), " rows | ",
-  format(n_distinct(village_gp$lgd_gp_code), big.mark = ","), " GPs | ",
+  format(sum(is.na(village_gp$lgd_gp_code)), big.mark = ","), " unresolved | ",
+  format(n_distinct(village_gp$lgd_gp_code, na.rm = TRUE), big.mark = ","), " GPs | ",
   format(sum(village_gp$is_multi_gp_village), big.mark = ","), " multi-GP village edges"
 )
 
 # 2. Canonical all-India Gram Panchayat catalog --------------------------------
 
-gp_pri <- pri |>
-  filter(local_body_type_code == "3" | grepl("gram panchayat|village panchayat", local_body_type_name, ignore.case = TRUE)) |>
-  transmute(
-    lgd_gp_code = as.character(local_body_code),
-    local_body_version = as.integer(local_body_version),
-    gp_name_pri = as.character(local_body_name),
-    gp_name_local = na_if(trimws(as.character(local_body_name_local)), ""),
-    local_body_type_name = as.character(local_body_type_name),
-    parent_local_body_code = as.character(parent_local_body_code),
-    state_code_pri = as.character(state_code),
-    state_name_pri = as.character(state_name)
-  ) |>
-  distinct(lgd_gp_code, .keep_all = TRUE)
-
 gp_from_villages <- village_gp |>
+  filter(!is.na(lgd_gp_code)) |>
   summarise(
     state_code = first(state_code),
     state_name = first(state_name),
+    n_districts = n_distinct(district_code, na.rm = TRUE),
+    n_blocks = n_distinct(block_code, na.rm = TRUE),
     district_code = first(district_code),
     district_name = first(district_name),
     block_code = first(na.omit(block_code)),
@@ -137,7 +138,8 @@ gp_from_villages <- village_gp |>
     .by = lgd_gp_code
   )
 
-gp_catalog <- full_join(gp_pri, gp_from_villages, by = "lgd_gp_code") |>
+gp_catalog <- left_join(gp_pri, gp_from_villages, by = "lgd_gp_code",
+                        relationship = "one-to-one", na_matches = "never") |>
   transmute(
     lgd_gp_code,
     state_code = coalesce(state_code, state_code_pri),
@@ -154,6 +156,8 @@ gp_catalog <- full_join(gp_pri, gp_from_villages, by = "lgd_gp_code") |>
     district_norm = normalize_geo_name(district_name),
     block_norm = normalize_geo_name(block_name),
     gp_name_norm = normalize_geo_name(coalesce(gp_name_pri, gp_name)),
+    n_districts = coalesce(n_districts, 0L),
+    n_blocks = coalesce(n_blocks, 0L),
     n_villages = coalesce(n_villages, 0L),
     n_census_2011_villages = coalesce(n_census_2011_villages, 0L),
     n_multi_gp_villages = coalesce(n_multi_gp_villages, 0L),
@@ -161,7 +165,8 @@ gp_catalog <- full_join(gp_pri, gp_from_villages, by = "lgd_gp_code") |>
   ) |>
   arrange(state_code, district_code, block_code, lgd_gp_code)
 
-stopifnot(!anyDuplicated(gp_catalog$lgd_gp_code))
+stopifnot(!anyDuplicated(gp_catalog$lgd_gp_code),
+          sum(gp_catalog$n_villages) == sum(!is.na(village_gp$lgd_gp_code)))
 write_parquet(gp_catalog, file.path(rel_dir, "lgd_gram_panchayats.parquet"))
 message(
   "Wrote lgd_gram_panchayats.parquet: ",
