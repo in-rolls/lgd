@@ -31,7 +31,8 @@ test_that("release tables exist and satisfy key invariants", {
     br <- read_parquet(bridge_path)
     expect_gt(nrow(br), 400000L)
     expect_false(anyDuplicated(br$row_id) > 0L)
-    expect_gt(mean(br$is_accepted), 0.70)
+    accepted <- br[br$is_accepted, c("state", "year", "lgd_gp_code")]
+    expect_equal(anyDuplicated(accepted), 0L)
   }
 
   lc_path <- file.path(repo_root, "data", "release", "lgd_gp_lifecycle.parquet")
@@ -81,4 +82,22 @@ test_that("aggregation helpers never coerce all-NA to zero", {
   expect_true(is.na(any_or_na(c(0, NA))))
   expect_equal(any_or_na(c(0, 0)), 0L)
   expect_true(is.na(weighted_mean_or_na(c(NA_real_, NA_real_), c(10, 20))))
+})
+
+test_that("a district fallback cannot reuse a block match in the same year", {
+  # Haryana 2010, Kairu-I and Kairu-II both claimed LGD 28495.
+  links <- tibble(
+    state = "Haryana", year = c(2010, 2010, 2016, 2010, 2010),
+    lgd_gp_code = c("28495", "28495", "28495", "28494", "28494"),
+    link_method = c("mutual_nearest_within_district_fallback", "exact_name_within_block",
+                    "exact_name_within_district_fallback", "rejected_source_tie",
+                    "exact_name_within_district_fallback"),
+    is_accepted = c(TRUE, TRUE, TRUE, FALSE, TRUE)
+  )
+  result <- reject_reused_targets(links)
+  expect_equal(result$is_accepted, c(FALSE, TRUE, TRUE, FALSE, TRUE))
+  expect_identical(result$lgd_gp_code, links$lgd_gp_code)
+  expect_equal(result$link_method[1], "rejected_target_used_in_block")
+  expect_identical(reject_reused_targets(result), result)
+  expect_identical(reject_reused_targets(links[5:1, ]), result[5:1, ])
 })
