@@ -20,10 +20,16 @@ source(file.path(repo_root, "R", "linkage.R"))
 
 local_elections_dir <- Sys.getenv(
   "LOCAL_ELECTIONS_DIR",
-  unset = normalizePath(file.path(repo_root, "..", "local_elections"), mustWork = TRUE)
+  unset = file.path(repo_root, "..", "local_elections")
 )
 master_dir <- file.path(local_elections_dir, "data", "master")
 rel_dir <- file.path(repo_root, "data", "release")
+
+vocabulary <- read_csv(file.path(local_elections_dir, "docs", "council_qualifiers.csv"),
+                       show_col_types = FALSE) |>
+  filter(code %in% c("north", "south", "east", "west"))
+directions <- unique(unlist(strsplit(c(vocabulary$english, vocabulary$local), "|", fixed = TRUE)))
+stopifnot(length(directions) > 0L, all(stri_detect_regex(directions, "^[\\p{L}\\p{M}]+$")))
 
 clean_admin_unit <- function(x) {
   y <- normalize_geo_name(x)
@@ -174,6 +180,7 @@ for (f in files) {
       year = as.integer(year),
       d_raw = coalesce(na_if(district_latin, ""), na_if(district, "")),
       b_raw = coalesce(na_if(block_latin, ""), na_if(block, "")),
+      printed_name = gram_panchayat,
       gp_name = coalesce(na_if(gram_panchayat_latin, ""), na_if(gram_panchayat, "")),
       d_ns = nospace(clean_admin_unit(d_raw)),
       b_ns = nospace(clean_admin_unit(b_raw))
@@ -194,6 +201,15 @@ for (f in files) {
   tgt_dist <- lgd_st |>
     filter(!is.na(district_code)) |>
     transmute(lgd_gp_code, district_key = district_code, block_key = "ALL", gp_name)
+
+  # Both printed fields are evidence. A modeled transliteration is not.
+  printed <- lgd_st |>
+    filter(!has_missing_block) |>
+    transmute(lgd_gp_code, district = district_code, block = block_code,
+              name = gp_name, local_name = gp_name_local)
+  direction_targets <- bind_rows(select(printed, -local_name),
+                                 transmute(printed, lgd_gp_code, district, block, name = local_name)) |>
+    distinct()
 
   st_bridges <- map_dfr(sort(unique(elex_j$year)), function(yr) {
     sub <- filter(elex_j, year == yr)
@@ -251,7 +267,13 @@ for (f in files) {
     combined <- combined |>
       left_join(sub |> select(source_id, block_match_method), by = "source_id") |>
       mutate(state = st, year = yr, .before = 1L) |>
-      reject_reused_targets()
+      reject_reused_targets() |>
+      link_unique_directions(
+        transmute(sub, source_id, district = lgd_district_code, block = lgd_block_code,
+                  name = printed_name),
+        direction_targets, directions
+      ) |>
+      guard_council_names(sub, lgd_st)
 
     stopifnot(nrow(combined) == nrow(sub), !anyDuplicated(combined$source_id))
     combined
@@ -264,7 +286,9 @@ for (f in files) {
       exact_blk = sum(link_method == "exact_name_within_block"),
       fuzzy_blk = sum(link_method == "mutual_nearest_jaro"),
       dist_fallback = sum(grepl("district_fallback", link_method)),
+      direction_order = sum(link_method == "unique_direction_order_within_block"),
       accepted = sum(is_accepted),
+      strict = sum(strict_name_match),
       pct_matched = round(100 * mean(is_accepted), 1),
       .by = c(state, year)
     )
@@ -288,11 +312,12 @@ summary_df <- bind_rows(summary_rows)
 cat("\n=== ALL-12-STATE ELECTION -> LGD BRIDGE SUMMARY ===\n")
 print(summary_df, n = 60, width = 120)
 cat(sprintf(
-  "\nTOTAL: %s / %s (%.1f%%) matched across 12 states (%s exact-in-block, %s fuzzy-in-block, %s district-fallback)\n",
+  "\nTOTAL: %s / %s (%.1f%%) matched across 12 states (%s exact-in-block, %s fuzzy-in-block, %s district-fallback, %s direction-order)\n",
   format(sum(bridge_df$is_accepted), big.mark = ","),
   format(nrow(bridge_df), big.mark = ","),
   100 * mean(bridge_df$is_accepted),
   format(sum(bridge_df$link_method == "exact_name_within_block"), big.mark = ","),
   format(sum(bridge_df$link_method == "mutual_nearest_jaro"), big.mark = ","),
-  format(sum(grepl("district_fallback", bridge_df$link_method)), big.mark = ",")
+  format(sum(grepl("district_fallback", bridge_df$link_method)), big.mark = ","),
+  format(sum(bridge_df$link_method == "unique_direction_order_within_block"), big.mark = ",")
 ))

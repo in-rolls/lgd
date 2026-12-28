@@ -30,9 +30,18 @@ test_that("release tables exist and satisfy key invariants", {
   if (file.exists(bridge_path)) {
     br <- read_parquet(bridge_path)
     expect_gt(nrow(br), 400000L)
+    expect_false(any(br$strict_name_match & !br$is_accepted))
+    expect_equal(br$strict_name_match, br$name_check %in% c("same", "one_edit", "direction_order"))
+    expect_equal(br$name_check[br$row_id == "c7405cc9bd8a"], "direction_order")
     expect_false(anyDuplicated(br$row_id) > 0L)
     accepted <- br[br$is_accepted, c("state", "year", "lgd_gp_code")]
     expect_equal(anyDuplicated(accepted), 0L)
+    by_order <- filter(br, link_method == "unique_direction_order_within_block")
+    expect_true(all(by_order$is_accepted))
+    expect_true(all(is.na(by_order[c("jaro_distance", "source_margin", "target_margin")])))
+    # West Gudladona is printed as Gudladona West in the LGD register.
+    expect_equal(by_order$lgd_gp_code[by_order$row_id == "c7405cc9bd8a"], "208591")
+    expect_false(any(by_order$lgd_gp_code %in% c("96727", "96740")))
   }
 
   lc_path <- file.path(repo_root, "data", "release", "lgd_gp_lifecycle.parquet")
@@ -100,4 +109,62 @@ test_that("a district fallback cannot reuse a block match in the same year", {
   expect_equal(result$link_method[1], "rejected_target_used_in_block")
   expect_identical(reject_reused_targets(result), result)
   expect_identical(reject_reused_targets(links[5:1, ]), result[5:1, ])
+})
+
+test_that("direction fallback requires a unique name and two free endpoints", {
+  directions <- c("north", "south", "east", "west", "उत्तर")
+  trial <- function(from, to, codes = seq_along(to), occupied = NULL) {
+    sources <- tibble(source_id = seq_along(from), name = from, district = 1L, block = 1L)
+    targets <- tibble(lgd_gp_code = as.character(codes), name = to, district = 1L, block = 1L)
+    links <- tibble(
+      state = "Bihar", year = 2021, source_id = sources$source_id,
+      is_accepted = FALSE, link_method = "rejected_source_tie",
+      lgd_gp_code = NA_character_, jaro_distance = 0.1,
+      source_margin = 0.02, target_margin = 0.03
+    )
+    if (!is.null(occupied)) {
+      links$is_accepted[1] <- TRUE
+      links$link_method[1] <- "exact_name_within_block"
+      links$lgd_gp_code[1] <- occupied
+    }
+    link_unique_directions(links, sources, targets, directions)
+  }
+
+  resolved <- trial("South, Delhi", c("Delhi South", "Delhi, South"), c(7, 7))
+  expect_true(resolved$is_accepted)
+  expect_equal(resolved$lgd_gp_code, "7")
+  expect_true(all(is.na(resolved[c("jaro_distance", "source_margin", "target_margin")])))
+  expect_true(trial("Delhi, South", "South Delhi")$is_accepted)
+  expect_false(trial("उत्तर मरर", c("मरर उत्तर", "उत्तर मरर"), c(96727, 96740))$is_accepted)
+  expect_false(trial("Delhi South", c("South Delhi", "South, Delhi"))$is_accepted)
+  expect_false(trial("Delhi North", "South Delhi")$is_accepted)
+  expect_false(trial("A. Kodur South", "South B. Kodur")$is_accepted)
+  expect_false(trial("Delhi 1 South", "South Delhi 2")$is_accepted)
+  expect_false(trial("Delhi (S)", "South Delhi")$is_accepted)
+  expect_false(trial("West Delhi South", "South West Delhi")$is_accepted)
+
+  rival <- trial(c("South Delhi", "Delhi South"), "South Delhi", occupied = "8")
+  expect_equal(rival$is_accepted, c(TRUE, FALSE))
+  expect_equal(rival$lgd_gp_code, c("8", NA_character_))
+  used <- trial(c("Other", "Delhi South"), "South Delhi", occupied = "1")
+  expect_equal(used$is_accepted, c(TRUE, FALSE))
+  aliases <- trial(c("South Delhi", "North City"), c("Delhi South", "City North"), c(1, 1))
+  expect_false(any(aliases$is_accepted))
+})
+
+test_that("a near spelling cannot erase a section or change a short word", {
+  a <- c("Chikhli Bu", "Mor East", "A. Kodur", "Rampur 2", "Chikhli Budruk",
+         "Shahbazpur", "Delhi (S)", "Ram Lal", "Pune I", "West Gudladona")
+  b <- c("Chikhli Kh", "More East", "B. Kodur", "Rampur", "Chikhali Budruk",
+         "Shahbaazpur", "Delhi (N)", "Ramlal", "Pune II", "Gudladona West")
+  src <- data.frame(source_id = seq_along(a), gp_name = a)
+  tgt <- data.frame(lgd_gp_code = seq_along(b), gp_name = b)
+  links <- data.frame(source_id = src$source_id, lgd_gp_code = tgt$lgd_gp_code,
+                      is_accepted = TRUE, link_method = "mutual_nearest_jaro")
+  links$link_method[10] <- "unique_direction_order_within_block"
+  out <- guard_council_names(links, src, tgt)
+  expect_equal(which(out$strict_name_match), c(5L, 6L, 10L))
+  expect_equal(out$is_accepted, links$is_accepted)
+  expect_equal(out$name_check[c(1, 4, 8)], c("review_short_word", "review_number", "review_word_count"))
+  expect_equal(out$lgd_gp_code, links$lgd_gp_code)
 })
