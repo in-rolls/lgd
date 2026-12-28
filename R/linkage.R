@@ -225,3 +225,46 @@ link_unique_directions <- function(links, sources, targets, directions) {
   stopifnot(!anyDuplicated(links$lgd_gp_code[links$is_accepted]))
   links
 }
+
+# Apply to the selected pair after all passes. Rejecting a weak spelling
+# must not free a code for a runner-up or a district fallback.
+guard_council_names <- function(links, sources, targets) {
+  rows <- which(links$is_accepted &
+                  links$link_method != "unique_direction_order_within_block")
+  links$name_check <- ifelse(links$is_accepted, "direction_order", "unlinked")
+  links$strict_name_match <- links$is_accepted
+  if (!length(rows)) return(links)
+  left <- sources$gp_name[match(links$source_id[rows], sources$source_id)]
+  right <- targets$gp_name[match(links$lgd_gp_code[rows], targets$lgd_gp_code)]
+  stopifnot(!anyNA(left), !anyNA(right))
+  a <- normalize_geo_name(left)
+  b <- normalize_geo_name(right)
+  reason <- rep("", length(rows))
+  reason[extract_numeric_tokens(left) != extract_numeric_tokens(right)] <- "review_number"
+  # A whole-label score can hide a different initial, suffix or short word.
+  changed <- which(a != b & reason == "")
+  x <- strsplit(a[changed], " ", fixed = TRUE)
+  y <- strsplit(b[changed], " ", fixed = TRUE)
+  eligible <- lengths(x) == lengths(y)
+  reason[changed[!eligible]] <- "review_word_count"
+  if (any(eligible)) {
+    pos <- changed[eligible]
+    names_left <- unlist(x[eligible], use.names = FALSE)
+    names_right <- unlist(y[eligible], use.names = FALSE)
+    word_id <- rep(pos, lengths(x[eligible]))
+    different <- names_left != names_right
+    ids <- word_id[different]
+    u <- names_left[different]
+    v <- names_right[different]
+    multiple <- duplicated(ids) | duplicated(ids, fromLast = TRUE)
+    letters <- function(z) stringi::stri_count_regex(z, "\\p{L}")
+    short <- pmin(letters(u), letters(v)) < 5L
+    reason[ids[multiple | stringdist::stringdist(u, v, method = "lv") > 1L]] <- "review_spelling"
+    reason[ids[short]] <- "review_short_word"
+  }
+  hold <- reason != ""
+  links$name_check[rows] <- ifelse(a == b, "same", "one_edit")
+  links$name_check[rows[hold]] <- reason[hold]
+  links$strict_name_match[rows[hold]] <- FALSE
+  links
+}

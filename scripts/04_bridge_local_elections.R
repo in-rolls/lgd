@@ -20,7 +20,7 @@ source(file.path(repo_root, "R", "linkage.R"))
 
 local_elections_dir <- Sys.getenv(
   "LOCAL_ELECTIONS_DIR",
-  unset = normalizePath(file.path(repo_root, "..", "local_elections"), mustWork = TRUE)
+  unset = file.path(repo_root, "..", "local_elections")
 )
 master_dir <- file.path(local_elections_dir, "data", "master")
 rel_dir <- file.path(repo_root, "data", "release")
@@ -272,7 +272,8 @@ for (f in files) {
         transmute(sub, source_id, district = lgd_district_code, block = lgd_block_code,
                   name = printed_name),
         direction_targets, directions
-      )
+      ) |>
+      guard_council_names(sub, lgd_st)
 
     stopifnot(nrow(combined) == nrow(sub), !anyDuplicated(combined$source_id))
     combined
@@ -287,6 +288,7 @@ for (f in files) {
       dist_fallback = sum(grepl("district_fallback", link_method)),
       direction_order = sum(link_method == "unique_direction_order_within_block"),
       accepted = sum(is_accepted),
+      strict = sum(strict_name_match),
       pct_matched = round(100 * mean(is_accepted), 1),
       .by = c(state, year)
     )

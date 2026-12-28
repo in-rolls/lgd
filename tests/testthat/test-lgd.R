@@ -30,6 +30,9 @@ test_that("release tables exist and satisfy key invariants", {
   if (file.exists(bridge_path)) {
     br <- read_parquet(bridge_path)
     expect_gt(nrow(br), 400000L)
+    expect_false(any(br$strict_name_match & !br$is_accepted))
+    expect_equal(br$strict_name_match, br$name_check %in% c("same", "one_edit", "direction_order"))
+    expect_equal(br$name_check[br$row_id == "c7405cc9bd8a"], "direction_order")
     expect_false(anyDuplicated(br$row_id) > 0L)
     accepted <- br[br$is_accepted, c("state", "year", "lgd_gp_code")]
     expect_equal(anyDuplicated(accepted), 0L)
@@ -147,4 +150,21 @@ test_that("direction fallback requires a unique name and two free endpoints", {
   expect_equal(used$is_accepted, c(TRUE, FALSE))
   aliases <- trial(c("South Delhi", "North City"), c("Delhi South", "City North"), c(1, 1))
   expect_false(any(aliases$is_accepted))
+})
+
+test_that("a near spelling cannot erase a section or change a short word", {
+  a <- c("Chikhli Bu", "Mor East", "A. Kodur", "Rampur 2", "Chikhli Budruk",
+         "Shahbazpur", "Delhi (S)", "Ram Lal", "Pune I", "West Gudladona")
+  b <- c("Chikhli Kh", "More East", "B. Kodur", "Rampur", "Chikhali Budruk",
+         "Shahbaazpur", "Delhi (N)", "Ramlal", "Pune II", "Gudladona West")
+  src <- data.frame(source_id = seq_along(a), gp_name = a)
+  tgt <- data.frame(lgd_gp_code = seq_along(b), gp_name = b)
+  links <- data.frame(source_id = src$source_id, lgd_gp_code = tgt$lgd_gp_code,
+                      is_accepted = TRUE, link_method = "mutual_nearest_jaro")
+  links$link_method[10] <- "unique_direction_order_within_block"
+  out <- guard_council_names(links, src, tgt)
+  expect_equal(which(out$strict_name_match), c(5L, 6L, 10L))
+  expect_equal(out$is_accepted, links$is_accepted)
+  expect_equal(out$name_check[c(1, 4, 8)], c("review_short_word", "review_number", "review_word_count"))
+  expect_equal(out$lgd_gp_code, links$lgd_gp_code)
 })

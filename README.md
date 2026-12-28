@@ -27,6 +27,35 @@ not promote the next candidate. For example, in Bhiwani in 2010,
 Kairu-II matched code 28495 exactly. The fallback also proposed 28495
 for Kairu-I. That second link remains unresolved.
 
+### Checking the names behind accepted links
+
+For a conservative subset, filter on `strict_name_match`. This preserves
+248,587 of the 324,656 accepted proposals across the twelve states.
+The original `is_accepted`, scores and proposed codes stay available.
+The check follows selection, so it cannot promote another proposal.
+It compares the names used by the matcher, including Latin transliterations
+where available. It cannot establish geographic identity.
+
+| `name_check` | Rows | What the check found |
+| --- | ---: | --- |
+| same | 177,407 | Same normalized label |
+| one_edit | 71,150 | One insertion, deletion or substitution in a single aligned word with at least five letters on both sides |
+| direction_order | 30 | One uniquely supported reversal, as described below |
+| review_number | 4,520 | Numeric sequences differ, including one missing sequence |
+| review_word_count | 31,177 | Different word counts after punctuation and space normalization |
+| review_short_word | 6,651 | At least one changed word under five letters on either side |
+| review_spelling | 33,721 | Several edits or several changed words |
+| unlinked | 121,815 | Outside the original accepted set |
+
+The first three categories pass. `M.Mallepally` and `G.Mallepally` in
+Telangana illustrate why initials matter. A number may also be a list
+position, as in Bihar's `13 - SIRISIYA` compared with `Sirisiya`.
+Splitting `Basburja` into `Bas Burja` in Rajasthan creates a word-count
+difference. Treat review counts as sensitivity checks. The national
+[printed-label comparison](https://github.com/in-rolls/local_elections/pull/44)
+uses a separately pinned bridge and excludes modeled transliterations.
+Its counts answer a different question.
+
 ### Matching a direction at the other end of a name
 
 The last pass accepts `West Gudladona` and `Gudladona West` (Andhra
