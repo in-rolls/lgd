@@ -17,6 +17,7 @@ suppressPackageStartupMessages({
 
 repo_root <- normalizePath(getwd(), mustWork = TRUE)
 source(file.path(repo_root, "R", "linkage.R"))
+source(file.path(repo_root, "R", "release.R"))
 
 local_elections_dir <- Sys.getenv(
   "LOCAL_ELECTIONS_DIR",
@@ -71,8 +72,7 @@ resolve_state_blocks <- function(elex_df, lgd_st, st_norm) {
 
   st_aliases <- filter(aliases, state_norm == st_norm)
 
-  eb <- elex_df |>
-    summarise(d_raw = first(d_raw), b_raw = first(b_raw), .by = c(d_ns, b_ns)) |>
+  eb <- election_block_labels(elex_df) |>
     left_join(st_aliases |> select(election_district_nospace, lgd_district_nospace),
               by = c("d_ns" = "election_district_nospace")) |>
     mutate(d_ns_aliased = coalesce(lgd_district_nospace, d_ns))

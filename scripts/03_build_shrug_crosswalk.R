@@ -54,10 +54,10 @@ lgd_v <- read_parquet(file.path(repo_root, "data", "release", "lgd_village_gp_cr
   select(
     pc11_state_id, pc11_village_id,
     state_code, state_name, district_code, district_name,
-    block_code, block_name, lgd_gp_code, gp_name,
+    block_code, block_name, source_local_body_code, lgd_gp_code, gp_name,
     is_invalidated_census_village
   ) |>
-  distinct(pc11_state_id, pc11_village_id, lgd_gp_code, .keep_all = TRUE)
+  distinct(pc11_state_id, pc11_village_id, source_local_body_code, .keep_all = TRUE)
 
 # Join all rural Census 2011 villages in SHRUG to LGD GPs, preserving every
 # village edge so missing or conflicting constituent mappings are explicit.
